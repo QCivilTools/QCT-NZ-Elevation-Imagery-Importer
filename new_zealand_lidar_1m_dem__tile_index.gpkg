@@ -1,0 +1,46 @@
+<svg width="256" height="256" viewBox="60 90 200 210" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#BBDEFB"/>
+      <stop offset="100%" stop-color="#E3F2FD"/>
+    </linearGradient>
+    <linearGradient id="hillFar2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4A7FA0"/>
+      <stop offset="100%" stop-color="#2E6488"/>
+    </linearGradient>
+    <linearGradient id="hillNear2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1F5A82"/>
+      <stop offset="100%" stop-color="#123A57"/>
+    </linearGradient>
+    <linearGradient id="badgeBorder2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#5C9AC0"/>
+      <stop offset="100%" stop-color="#1F4E6B"/>
+    </linearGradient>
+    <clipPath id="sceneClip2">
+      <rect x="72" y="108" width="176" height="176" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <rect x="60" y="96" width="200" height="200" rx="22" fill="url(#badgeBorder2)"/>
+  <rect x="72" y="108" width="176" height="176" rx="14" fill="url(#sky2)"/>
+
+  <g clip-path="url(#sceneClip2)">
+    <path d="M 72 200 Q 120 170 160 195 T 248 185 L 248 284 L 72 284 Z" fill="url(#hillFar2)"/>
+    <path d="M 72 225 Q 110 205 150 222 T 248 212 L 248 284 L 72 284 Z" fill="url(#hillNear2)"/>
+
+    <path d="M 80 232 Q 120 222 160 230 T 240 224" stroke="#0E2C40" stroke-width="2.5" fill="none" opacity="0.35"/>
+    <path d="M 85 248 Q 125 240 165 246 T 240 242" stroke="#0E2C40" stroke-width="2.5" fill="none" opacity="0.3"/>
+
+    <!-- survey / elevation point marker -->
+    <circle cx="160" cy="194" r="8" fill="#FFFFFF" stroke="#C0392B" stroke-width="3"/>
+    <circle cx="160" cy="194" r="2.4" fill="#C0392B"/>
+
+    <circle cx="208" cy="140" r="16" fill="#FFE082"/>
+  </g>
+
+  <!-- "DEM" text banner inside badge: this icon = NZ Elevation Data Collector tool -->
+  <rect x="86" y="244" width="148" height="44" rx="8" fill="#123A57" opacity="0.0"/>
+  <text x="160" y="278" font-family="Arial, Helvetica, sans-serif" font-weight="800" font-style="italic"
+        font-size="46" text-anchor="middle" fill="#FFFFFF" letter-spacing="-1"
+        stroke="#0E2C40" stroke-width="1.5" paint-order="stroke">DEM</text>
+</svg>
