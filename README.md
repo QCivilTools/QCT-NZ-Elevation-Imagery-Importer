@@ -105,9 +105,14 @@ Elevation data © Toitū Te Whenua **Land Information New Zealand** (LINZ), sour
 
 Bug reports and feature requests are welcome via the [issue tracker](https://github.com/QCivilTools/QCT-NZ-Elevation-Imagery-Importer/issues). If you hit a problem, please include your QGIS version and the contents of the plugin's status log.
 
+## Changelog
+
+- **1.1.0** — QGIS 4.x (Qt6) support: `qgisMaximumVersion=4.99.0`, so one build runs on QGIS 3.16 to 4.x. The dataset window is now resizable (drag to resize, minimize/maximize), opens sized to fit your screen, and its left column scrolls, so no button is cut off on a small screen; the dataset table and status log grow with the window. The progress bar now also animates during Add Dataset from STAC and Click on Map to Load. License changed to GPL-3.0-or-later.
+- **1.0.0** — Initial release. Four dataset catalogs in one non-modal window: NZ Elevation (218 datasets), NZ Coastal (84), NZ Imagery, and User (paste any LINZ `collection.json` URL).
+
 ## License
 
-GNU General Public License v2 or later — see [LICENSE](LICENSE).
+GNU General Public License v3 or later (GPL-3.0-or-later) — see [LICENSE](LICENSE).
 
 ## Author
 
