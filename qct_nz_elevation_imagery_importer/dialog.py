@@ -3,7 +3,7 @@ dialog.py
 
 "QCT NZ Elevation & Imagery Importer" window.
 
-This window is NON-MODAL (shown with .show(), never .exec_()), so the
+This window is NON-MODAL (shown with .show(), not a blocking exec), so the
 QGIS map canvas stays fully usable while it's open -- you can load an
 index, then click tiles on the map, with the window still visible.
 
@@ -32,20 +32,27 @@ Sections, top to bottom:
   4. Add Dataset from LINZ STAC collection.json - paste a collection
      URL and fetch it straight into the library (saved to disk).
 
-  5. Progress bar + status log - feedback and percent-complete for
-     every action above.
+  5. Progress bar - percent-complete for every action above.
 
-Closing the window (X, Cancel, or Esc) asks whether to unload every
-layer this window added during the session.
+The window has three tabs: Import (everything above), Log (every action,
+result, warning and error, time-stamped) and About (QCivilTools list with
+install / update). A Help panel on the right explains the selected tab and
+can be hidden with its tick box.
+
+Closing the window (X, Close, or Esc) asks whether to keep or remove the
+layers this window added, then clears all inputs, so the window starts from
+its defaults the next time it is opened.
 """
 import os
+from datetime import datetime
 
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QTableWidget,
     QTableWidgetItem, QHeaderView, QPushButton, QAbstractItemView,
     QLineEdit, QTextEdit, QGroupBox, QMessageBox, QProgressBar, QFileDialog,
-    QApplication, QComboBox, QTextBrowser, QScrollArea, QWidget, QFrame
+    QApplication, QComboBox, QTextBrowser, QScrollArea, QWidget, QFrame,
+    QTabWidget, QSplitter, QCheckBox
 )
 from qgis.PyQt.QtGui import QIcon
 from qgis.core import (
@@ -59,7 +66,7 @@ from .maptool import TileClickMapTool, RectangleMapTool, PolygonMapTool
 CLICKED_TILES_GROUP = "NZ Elevation - Clicked Tiles"
 DEFAULT_CRS_AUTHID = "EPSG:2193"
 
-HELP_HTML = """
+HELP_IMPORT = """
 <h3>QCT NZ Elevation & Imagery Importer</h3>
 <p>Streams LINZ nz-elevation LiDAR DEM/DSM tiles straight into the
 project via GDAL <code>/vsicurl/</code> &mdash; no download required.
@@ -119,18 +126,51 @@ later from its collection URL. Built-in catalog datasets cannot be
 removed.</p>
 
 <h4>Closing</h4>
-<p>Closing this window asks whether to unload every layer it added
-during the session.</p>
+<p>When you close this window it asks whether to <b>keep or remove</b>
+the layers it added to your project (your own layers are never
+touched). It then clears everything you entered, so the next time you
+open it, it starts from its defaults. Datasets you added to the User
+catalog are kept.</p>
 
 <hr>
-<p><b>About</b><br>
-Version __VERSION__<br>
-Part of the <b>QCivilTools (QCT)</b> suite<br>
-Author: Dat Vu<br>
-<a href="https://github.com/QCivilTools">github.com/QCivilTools</a> &middot; datmast@gmail.com<br>
-Data: <a href="https://data.linz.govt.nz">LINZ</a> nz-elevation open data
-(CC BY 4.0)<br>
-License: GNU GPL v2 or later</p>
+<p>Data: <a href="https://data.linz.govt.nz">LINZ</a> open data
+(CC BY 4.0). Version __VERSION__.</p>
+"""
+
+HELP_LOG = """
+<h3>Log</h3>
+<p>Everything this tool does is written here with the time and a level:
+<b>INFO</b> for steps and results, <b>WARNING</b> for things that need
+your attention, and <b>ERROR</b> when something failed (with the reason).
+Messages shown in pop-up boxes and in the progress bar are logged too.</p>
+<ul>
+<li><b>Clear log</b> empties the list.</li>
+<li><b>Copy</b> puts the whole log on the clipboard.</li>
+<li><b>Save log to file</b> writes it to a text file &mdash; attach it
+when you report a problem.</li>
+</ul>
+<p>The log is cleared when you close the window.</p>
+"""
+
+HELP_ABOUT = """
+<h3>About</h3>
+<p>Shows the current <b>QCivilTools</b> tools with the version you have
+installed and the newest version available, and lets you install or
+update them from inside this window.</p>
+<ul>
+<li><b>Check for updates</b> reads the newest versions from GitHub (done
+automatically the first time you open this tab).</li>
+<li><b>Install / Update</b> asks first, then downloads the tool from
+QCivilTools on GitHub, checks it and swaps it in. The copy it replaces
+is kept in the <code>qct_plugin_backups</code> folder next to your QGIS
+plugins folder.</li>
+<li><b>Update all</b> updates every tool that has a newer version.</li>
+<li><b>Include test versions</b> also offers newer versions that are
+still being tested. Your choice is remembered for all QCivilTools
+tools.</li>
+</ul>
+<p>Updating this tool takes effect after restarting QGIS. Nothing is
+installed without your confirmation.</p>
 """
 
 
@@ -167,9 +207,15 @@ class NZElevationDatabaseDialog(QDialog):
         # area (see _build_ui), so a small window never hides a button.
         self.setWindowFlags(
             self.windowFlags()
+            | Qt.WindowType.WindowTitleHint
+            | Qt.WindowType.WindowSystemMenuHint
             | Qt.WindowType.WindowMinimizeButtonHint
             | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
         )
+        # Closing deletes the window, so opening it again builds a fresh one
+        # that starts from the defaults (see closeEvent).
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setSizeGripEnabled(True)
         self.setMinimumSize(760, 520)
 
@@ -182,9 +228,15 @@ class NZElevationDatabaseDialog(QDialog):
         self.resize(default_w, default_h)
 
         self._build_ui()
+        self._log("QCT NZ Elevation & Imagery Importer " + self._plugin_version()
+                  + " opened.")
         self._populate_table()
         self._ensure_default_crs()
         self._refresh_crop_layer_combo()
+
+    def reject(self):
+        """Esc closes through closeEvent, so the keep/remove question is asked."""
+        self.close()
 
     def showEvent(self, event):
         # Refresh the layer list each time the window is (re)shown, so layers
@@ -194,20 +246,47 @@ class NZElevationDatabaseDialog(QDialog):
 
     # ------------------------------------------------------------------
     def _build_ui(self):
-        outer = QHBoxLayout(self)
+        outer = QVBoxLayout(self)
 
-        # Left column: all controls (the original form), inside a scroll
-        # area so every button stays reachable at any window size.
+        # Tabs on the left (Import, Log, About), Help panel on the right.
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        outer.addWidget(splitter, 1)
+
+        self.tabs = QTabWidget()
+
+        # Import tab: all controls, inside a scroll area so every button
+        # stays reachable at any window size.
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         left_container = QWidget()
         layout = QVBoxLayout(left_container)
         scroll.setWidget(left_container)
-        outer.addWidget(scroll, stretch=5)
+        self.tabs.addTab(scroll, "Import")
+        self.tabs.addTab(self._build_log_tab(), "Log")
+        self.about_tab = self._build_about_tab()
+        self.tabs.addTab(self.about_tab, "About")
 
-        # Right column: Help / About panel
-        outer.addWidget(self._build_help_panel(), stretch=3)
+        splitter.addWidget(self.tabs)
+        self.help_panel = self._build_help_panel()
+        splitter.addWidget(self.help_panel)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        splitter.setSizes([700, 320])
+
+        # Bottom row: last message and the Help panel tick box.
+        bottom = QHBoxLayout()
+        self.status_label = QLabel("Ready.")
+        bottom.addWidget(self.status_label, 1)
+        self.help_toggle = QCheckBox("Help panel")
+        self.help_toggle.setChecked(True)
+        self.help_toggle.setToolTip("Show or hide the help on the right")
+        self.help_toggle.toggled.connect(self.help_panel.setVisible)
+        bottom.addWidget(self.help_toggle)
+        outer.addLayout(bottom)
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self._on_tab_changed(0)
 
         header = QLabel("QCT NZ Elevation & Imagery Importer")
         header.setStyleSheet("font-size: 13pt; font-weight: bold;")
@@ -432,17 +511,79 @@ class NZElevationDatabaseDialog(QDialog):
         self.progress_bar.setFormat("Idle")
         layout.addWidget(self.progress_bar)
 
-        # --- Status log ------------------------------------------------
-        layout.addWidget(QLabel("Status:"))
-        self.status_text = QTextEdit()
-        self.status_text.setReadOnly(True)
-        self.status_text.setMinimumHeight(80)
-        layout.addWidget(self.status_text, stretch=1)
+        layout.addStretch(1)
 
         self._update_button_state()
 
-    def _log(self, message):
-        self.status_text.append(message)
+    # ------------------------------------------------------------------
+    # Log tab
+    # ------------------------------------------------------------------
+    def _build_log_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        row = QHBoxLayout()
+        row.addWidget(QLabel(
+            "Everything this tool does, with the time. Newest at the bottom."))
+        row.addStretch(1)
+        btn_clear = QPushButton("Clear log")
+        btn_clear.setAutoDefault(False)
+        btn_clear.clicked.connect(lambda _c=False: self.log_text.clear())
+        row.addWidget(btn_clear)
+        btn_copy = QPushButton("Copy")
+        btn_copy.setAutoDefault(False)
+        btn_copy.clicked.connect(self._copy_log)
+        row.addWidget(btn_copy)
+        btn_save = QPushButton("Save log to file...")
+        btn_save.setAutoDefault(False)
+        btn_save.clicked.connect(self._save_log_to_file)
+        row.addWidget(btn_save)
+        v.addLayout(row)
+        self.log_text = QTextEdit()
+        self.log_text.setReadOnly(True)
+        self.log_text.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
+        self.log_text.setStyleSheet("font-family: monospace; font-size: 11px;")
+        v.addWidget(self.log_text)
+        return w
+
+    def _log(self, message, level=None):
+        """Write one time-stamped line to the Log tab and the status line."""
+        message = str(message)
+        if level is None:
+            head = message.lstrip().upper()
+            if head.startswith("ERROR"):
+                level = "ERROR"
+            elif head.startswith("WARNING"):
+                level = "WARNING"
+            else:
+                level = "INFO"
+        stamp = datetime.now().strftime("%H:%M:%S")
+        self.log_text.append(f"{stamp} [{level}] {message}")
+        label = getattr(self, "status_label", None)
+        if label is not None and not message.startswith("  "):
+            label.setText(message.splitlines()[0][:200] if message else "")
+
+    def _box(self, kind, title, text):
+        """Show a message box and log the same text."""
+        level = {"critical": "ERROR", "warning": "WARNING"}.get(kind, "INFO")
+        self._log(f"{title}: {text}", level=level)
+        getattr(QMessageBox, kind)(self, title, text)
+
+    def _copy_log(self, _checked=False):
+        QApplication.clipboard().setText(self.log_text.toPlainText())
+        self.status_label.setText("Log copied to the clipboard.")
+
+    def _save_log_to_file(self, _checked=False):
+        path, _filter = QFileDialog.getSaveFileName(
+            self, "Save log", "", "Text files (*.txt)")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(self.log_text.toPlainText())
+        except OSError as e:
+            self._box("critical", "Save log", f"Could not save the log: {e}")
+            return
+        self._log(f"Log saved to {path}")
 
     # ------------------------------------------------------------------
     # Help / About panel (right-hand side)
@@ -459,19 +600,30 @@ class NZElevationDatabaseDialog(QDialog):
         return "?"
 
     def _build_help_panel(self):
-        panel = QGroupBox("Help / About")
+        panel = QGroupBox("Help")
         panel_layout = QVBoxLayout(panel)
+        self.help_browser = QTextBrowser()
+        self.help_browser.setOpenExternalLinks(True)
+        panel_layout.addWidget(self.help_browser)
+        return panel
 
-        browser = QTextBrowser()
-        browser.setOpenExternalLinks(True)
+    def _on_tab_changed(self, index):
+        """Show the help for the selected tab; check for updates the first
+        time the About tab is opened."""
+        pages = {0: HELP_IMPORT, 1: HELP_LOG, 2: HELP_ABOUT}
         # Plain literal + .replace() rather than an f-string: security
         # scanners flag interpolated strings containing the word "Select"
         # as SQL-like string building, which this is not.
-        browser.setHtml(HELP_HTML.replace("__VERSION__", self._plugin_version()))
-        panel_layout.addWidget(browser)
-        return panel
+        self.help_browser.setHtml(
+            pages.get(index, HELP_IMPORT).replace(
+                "__VERSION__", self._plugin_version()))
+        if (self.tabs.widget(index) is self.about_tab
+                and not self._suite_checked):
+            self._suite_check()
 
     def _reset_progress(self, text="Idle", value=0):
+        if text != "Idle":
+            self._log(text)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(value)
         self.progress_bar.setFormat(text)
@@ -480,6 +632,7 @@ class NZElevationDatabaseDialog(QDialog):
     def _busy_progress(self, text):
         """Indeterminate (animated) bar for a single network step whose
         length can't be known in advance (one request, no per-item count)."""
+        self._log(text)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setFormat(text)
         QApplication.processEvents()
@@ -495,6 +648,7 @@ class NZElevationDatabaseDialog(QDialog):
         self.progress_bar.setRange(0, total)
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat(f"{label}: %p%")
+        self._log(f"{label}: {total} item(s)")
         counter = {"n": 0}
 
         def progress(tile_id, ok, message):
@@ -584,7 +738,7 @@ class NZElevationDatabaseDialog(QDialog):
             n = core.fetch_catalog_datasets(self.library, self.library_path,
                                              save_root=self.full_library)
         except Exception as e:
-            QMessageBox.critical(self, "Catalog fetch failed",
+            self._box("critical", "Catalog fetch failed",
                                   f"Could not fetch the {title} catalog: {e}")
             self._log(f"ERROR: {e}")
             self._reset_progress("Failed", 0)
@@ -627,7 +781,7 @@ class NZElevationDatabaseDialog(QDialog):
     def _require_dataset(self):
         key = self._current_dataset_key()
         if key is None:
-            QMessageBox.warning(self, "QCT NZ Elevation", "Select a dataset first.")
+            self._box("warning", "QCT NZ Elevation", "Select a dataset first.")
         return key
 
     def _ensure_tiles_fetched(self, key):
@@ -648,7 +802,7 @@ class NZElevationDatabaseDialog(QDialog):
             n = core.ensure_dataset_tiles(self.library, self.library_path, key,
                                            save_root=self.full_library)
         except Exception as e:
-            QMessageBox.critical(self, "Fetch failed", f"Could not fetch tile list: {e}")
+            self._box("critical", "Fetch failed", f"Could not fetch tile list: {e}")
             self._log(f"ERROR: {e}")
             self._reset_progress("Failed", 0)
             return False
@@ -677,7 +831,7 @@ class NZElevationDatabaseDialog(QDialog):
             try:
                 layer = core.load_tile_index_layer(index_path, layer_name=f"{title} - tile index")
             except Exception as e:
-                QMessageBox.critical(self, "Load failed", str(e))
+                self._box("critical", "Load failed", str(e))
                 self._log(f"ERROR: {e}")
                 return
         else:
@@ -691,7 +845,7 @@ class NZElevationDatabaseDialog(QDialog):
             try:
                 layer, failed = core.build_tile_index_layer(self.library, key, progress_callback=progress)
             except Exception as e:
-                QMessageBox.critical(self, "Fetch failed", str(e))
+                self._box("critical", "Fetch failed", str(e))
                 self._log(f"ERROR: {e}")
                 self._reset_progress("Failed", 0)
                 return
@@ -777,8 +931,7 @@ class NZElevationDatabaseDialog(QDialog):
         key = self._current_dataset_key()
         layer = self.tile_layers.get(key)
         if layer is None:
-            QMessageBox.information(
-                self, "QCT NZ Elevation", "Run 'Load Index' for this dataset first."
+            self._box("information", "QCT NZ Elevation", "Run 'Load Index' for this dataset first."
             )
             return
 
@@ -834,7 +987,7 @@ class NZElevationDatabaseDialog(QDialog):
 
         raw = self.tile_names_edit.text().strip()
         if not raw:
-            QMessageBox.warning(self, "No tiles specified",
+            self._box("warning", "No tiles specified",
                                  "Enter one or more comma-separated tile names, "
                                  "or type ALL to load every tile.")
             return
@@ -858,7 +1011,7 @@ class NZElevationDatabaseDialog(QDialog):
                 self.library, key, tiles=tiles, progress_callback=progress
             )
         except Exception as e:
-            QMessageBox.critical(self, "Load failed", str(e))
+            self._box("critical", "Load failed", str(e))
             self._log(f"ERROR: {e}")
             self._reset_progress("Failed", 0)
             return
@@ -883,8 +1036,7 @@ class NZElevationDatabaseDialog(QDialog):
         key = self._current_dataset_key()
         layer = self.tile_layers.get(key) if key else None
         if layer is None:
-            QMessageBox.information(
-                self, "QCT NZ Elevation", "Run 'Load Index' for this dataset first."
+            self._box("information", "QCT NZ Elevation", "Run 'Load Index' for this dataset first."
             )
             return None, None
         return key, layer
@@ -949,13 +1101,13 @@ class NZElevationDatabaseDialog(QDialog):
                 transform = QgsCoordinateTransform(project_crs, index_crs, project)
                 search_geom.transform(transform)
             except Exception as e:
-                QMessageBox.critical(self, "Export failed", f"Could not reproject crop shape: {e}")
+                self._box("critical", "Export failed", f"Could not reproject crop shape: {e}")
                 return
 
         self._log(f"Finding tiles intersecting the {source_desc} for '{title}' ...")
         tile_ids, tiff_urls = core.find_intersecting_tiles(index_layer, search_geom)
         if not tile_ids:
-            QMessageBox.warning(self, "No tiles found", "No tiles intersect the crop area.")
+            self._box("warning", "No tiles found", "No tiles intersect the crop area.")
             return
         self._log(f"Reading only {len(tile_ids)} covering tile(s): {', '.join(tile_ids)}")
 
@@ -979,7 +1131,7 @@ class NZElevationDatabaseDialog(QDialog):
                 transform = QgsCoordinateTransform(project_crs, dataset_crs, project)
                 export_geom.transform(transform)
             except Exception as e:
-                QMessageBox.critical(self, "Export failed",
+                self._box("critical", "Export failed",
                                       f"Could not reproject crop shape to {dataset_crs_authid}: {e}")
                 return
 
@@ -1004,8 +1156,7 @@ class NZElevationDatabaseDialog(QDialog):
         layer_id = self.crop_layer_combo.currentData()
         layer = QgsProject.instance().mapLayer(layer_id) if layer_id else None
         if layer is None:
-            QMessageBox.warning(
-                self, "No layer", "Pick a layer from the dropdown first "
+            self._box("warning", "No layer", "Pick a layer from the dropdown first "
                 "(use \u21bb to refresh the list)."
             )
         return layer
@@ -1045,13 +1196,13 @@ class NZElevationDatabaseDialog(QDialog):
 
         extent = layer.extent()
         if extent.isEmpty():
-            QMessageBox.warning(self, "Empty layer", "The selected layer has an empty extent.")
+            self._box("warning", "Empty layer", "The selected layer has an empty extent.")
             return
 
         try:
             geom = self._layer_geom_to_project_crs(QgsGeometry.fromRect(extent), layer)
         except Exception as e:
-            QMessageBox.critical(self, "Export failed", f"Could not reproject layer extent: {e}")
+            self._box("critical", "Export failed", f"Could not reproject layer extent: {e}")
             return
 
         self._export_with_geometry(geom, "box", f"extent of layer '{layer.name()}'")
@@ -1062,8 +1213,7 @@ class NZElevationDatabaseDialog(QDialog):
             return
 
         if not isinstance(layer, QgsVectorLayer) or not self._is_polygon_layer(layer):
-            QMessageBox.warning(
-                self, "Not a polygon layer",
+            self._box("warning", "Not a polygon layer",
                 "The selected layer is not a polygon vector layer. Use "
                 "'Crop to Layer Extent' for non-polygon layers instead."
             )
@@ -1074,19 +1224,19 @@ class NZElevationDatabaseDialog(QDialog):
         geoms = [f.geometry() for f in features
                  if f.hasGeometry() and not f.geometry().isEmpty()]
         if not geoms:
-            QMessageBox.warning(self, "Empty layer", "The selected layer has no polygon features.")
+            self._box("warning", "Empty layer", "The selected layer has no polygon features.")
             return
 
         merged = QgsGeometry.unaryUnion(geoms)
         if merged is None or merged.isEmpty():
-            QMessageBox.warning(self, "Invalid geometry",
+            self._box("warning", "Invalid geometry",
                                  "Could not merge the layer's polygons into a crop shape.")
             return
 
         try:
             geom = self._layer_geom_to_project_crs(merged, layer)
         except Exception as e:
-            QMessageBox.critical(self, "Export failed", f"Could not reproject layer polygons: {e}")
+            self._box("critical", "Export failed", f"Could not reproject layer polygons: {e}")
             return
 
         used = "selected polygon(s)" if layer.selectedFeatureCount() else "all polygons"
@@ -1107,7 +1257,7 @@ class NZElevationDatabaseDialog(QDialog):
                 cutline=(mode == "polygon"), progress_callback=gdal_progress
             )
         except Exception as e:
-            QMessageBox.critical(self, "Export failed", str(e))
+            self._box("critical", "Export failed", str(e))
             self._log(f"ERROR: {e}")
             self._reset_progress("Failed", 0)
             return
@@ -1137,7 +1287,7 @@ class NZElevationDatabaseDialog(QDialog):
     def _on_import_clicked(self):
         url = self.import_url_edit.text().strip()
         if not url:
-            QMessageBox.warning(self, "No URL", "Paste a collection.json URL first.")
+            self._box("warning", "No URL", "Paste a collection.json URL first.")
             return
 
         user_catalog = self._get_user_catalog()
@@ -1148,7 +1298,7 @@ class NZElevationDatabaseDialog(QDialog):
             key, tile_count = core.import_stac_collection(user_catalog, url)
         except Exception as e:
             self._reset_progress("Failed", 0)
-            QMessageBox.critical(self, "Import failed", str(e))
+            self._box("critical", "Import failed", str(e))
             self._log(f"ERROR: {e}")
             return
         self._reset_progress("Done", 100)
@@ -1191,8 +1341,7 @@ class NZElevationDatabaseDialog(QDialog):
         title = dataset.get("title", key)
 
         if dataset.get("builtin"):
-            QMessageBox.information(
-                self, "Remove Dataset",
+            self._box("information", "Remove Dataset",
                 f"'{title}' is part of the default dataset list and cannot "
                 f"be removed. Only datasets you added yourself can be removed."
             )
@@ -1222,32 +1371,328 @@ class NZElevationDatabaseDialog(QDialog):
             core.remove_dataset(self.library, self.library_path, self.plugin_dir, key,
                                  save_root=self.full_library)
         except Exception as e:
-            QMessageBox.critical(self, "Remove failed", str(e))
+            self._box("critical", "Remove failed", str(e))
             self._log(f"ERROR: {e}")
             return
 
         self._log(f"Removed dataset '{title}' from the database.")
         self._populate_table()
 
+    # ------------------------------------------------------------ About tab
+
+    def _build_about_tab(self):
+        """About: a short introduction to QCivilTools and the current list
+        of QCivilTools tools, each with its installed and newest version and
+        an Install / Update button."""
+        import html as _html
+        from qgis.PyQt.QtWidgets import (
+            QAbstractItemView,
+            QCheckBox,
+            QHeaderView,
+        )
+
+        from . import qct_suite
+
+        self._suite = qct_suite
+        self._suite_rows = []
+        self._suite_busy = False
+        self._suite_checked = False
+        own = qct_suite.read_installed(qct_suite.OWN_FOLDER) or {}
+        author = _html.escape(own.get("author", ""))
+        email = _html.escape(own.get("email", ""))
+        tool_name = _html.escape(own.get("name", "QCT NZ Elevation & Imagery Importer"))
+
+        w = QWidget()
+        v = QVBoxLayout(w)
+
+        intro = QLabel(
+            f"<b>QCivilTools (QCT)</b> is a free, open-source suite of QGIS "
+            f"plugins for civil and hydraulic engineering design: roads, "
+            f"surfaces, drainage and flood modelling, survey data and CAD "
+            f"exchange. Each tool adds itself to the <b>QCivilTools</b> menu."
+            f"<br>Made by <b>{author}</b>, based on everyday civil design "
+            f"work. Contact: <a href='mailto:{email}'>{email}</a> &middot; "
+            f"Source code and issues: <a href='https://github.com/"
+            f"QCivilTools'>github.com/QCivilTools</a><br>"
+            f"This tool: <b>{tool_name}</b> "
+            f"{_html.escape(self._plugin_version())}. Licence: "
+            f"GPL-3.0-or-later."
+        )
+        intro.setWordWrap(True)
+        intro.setOpenExternalLinks(True)
+        intro.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(intro)
+
+        columns = ["Tool", "What it does", "Installed", "Latest", "Status", ""]
+        self.suite_table = QTableWidget(0, len(columns))
+        self.suite_table.setHorizontalHeaderLabels(columns)
+        self.suite_table.verticalHeader().hide()
+        self.suite_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows)
+        self.suite_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection)
+        self.suite_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers)
+        header = self.suite_table.horizontalHeader()
+        for column in range(len(columns)):
+            header.setSectionResizeMode(
+                column, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.suite_table.itemSelectionChanged.connect(self._suite_show_notes)
+
+        self.suite_notes = QTextBrowser()
+        self.suite_notes.setMaximumHeight(110)
+        self.suite_notes.setPlaceholderText(
+            "Select a tool to see what changed in its newest version.")
+
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.suite_table)
+        splitter.addWidget(self.suite_notes)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        v.addWidget(splitter, 1)
+
+        bar = QHBoxLayout()
+        self.btn_suite_check = QPushButton("Check for updates")
+        self.btn_suite_check.setAutoDefault(False)
+        self.btn_suite_check.clicked.connect(
+            lambda _checked=False: self._suite_check())
+        bar.addWidget(self.btn_suite_check)
+        self.btn_suite_update_all = QPushButton("Update all")
+        self.btn_suite_update_all.setAutoDefault(False)
+        self.btn_suite_update_all.setEnabled(False)
+        self.btn_suite_update_all.clicked.connect(
+            lambda _checked=False: self._suite_update_all())
+        bar.addWidget(self.btn_suite_update_all)
+        self.chk_suite_tests = QCheckBox("Include test versions")
+        self.chk_suite_tests.setToolTip(
+            "Also offer test versions: newer, but still being checked. "
+            "Your choice is remembered for all QCivilTools tools.")
+        self.chk_suite_tests.setChecked(qct_suite.include_tests())
+        self.chk_suite_tests.toggled.connect(qct_suite.set_include_tests)
+        self.chk_suite_tests.toggled.connect(self._suite_compare_all)
+        bar.addWidget(self.chk_suite_tests)
+        bar.addStretch(1)
+        self.lbl_suite_status = QLabel(
+            "Click Check for updates to see the newest versions.")
+        bar.addWidget(self.lbl_suite_status)
+        v.addLayout(bar)
+
+        note = QLabel(
+            "Install and Update download the tool from its QCivilTools page "
+            "on GitHub, check it, and swap it in; the copy it replaces is "
+            "kept in the qct_plugin_backups folder next to your QGIS plugins "
+            "folder. Updating this tool (or the Plugin Manager) takes effect "
+            "after restarting QGIS.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: gray;")
+        v.addWidget(note)
+        return w
+
+    def _suite_set_busy(self, busy, text=""):
+        self._suite_busy = busy
+        self.btn_suite_check.setEnabled(not busy)
+        self.btn_suite_update_all.setEnabled(
+            not busy and any(r["action"] == "Update"
+                             for r in self._suite_rows))
+        self.suite_table.setEnabled(not busy)
+        if text:
+            self.lbl_suite_status.setText(text)
+        if busy:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        else:
+            QApplication.restoreOverrideCursor()
+        QApplication.processEvents()
+
+    def _suite_check(self):
+        if self._suite_busy:
+            return
+        suite = self._suite
+        self._suite_checked = True
+        self._suite_set_busy(True, "Reading the QCivilTools list...")
+        try:
+            entries, warning = suite.suite_list()
+            if warning:
+                self._log(f"Could not read the current QCivilTools list from "
+                          f"GitHub ({warning}); showing the list that came "
+                          f"with this tool.", level="WARNING")
+            feed = {}
+            try:
+                feed = suite.load_feed()
+            except suite.SuiteError as e:
+                self._log(f"Could not read the QCivilTools versions list: {e} "
+                          f"Versions may be out of date.", level="WARNING")
+            rows = []
+            for k, entry in enumerate(entries, 1):
+                self.lbl_suite_status.setText(
+                    f"Checking {entry['name']} ({k}/{len(entries)})...")
+                QApplication.processEvents()
+                rows.append(suite.check_plugin(entry, feed))
+            self._suite_rows = rows
+            self._suite_compare_all()
+            updates = sum(r["action"] == "Update" for r in rows)
+            for name, folder, by in suite.find_duplicates(rows):
+                what = ("is also installed" if name == by
+                        else f"is replaced by {by} but is still installed")
+                self._log(f"{name} {what} in the folder '{folder}'. "
+                          f"Uninstall that copy in Plugins > Manage and "
+                          f"Install Plugins.", level="WARNING")
+            status = (f"{len(rows)} tools, {updates} update(s) available."
+                      if rows else "No tools found.")
+        finally:
+            self._suite_set_busy(False)
+        self.lbl_suite_status.setText(status)
+
+    def _suite_compare_all(self, *_args):
+        include_tests = self.chk_suite_tests.isChecked()
+        for row in self._suite_rows:
+            self._suite.compare(row, include_tests=include_tests)
+        self._suite_fill_table()
+
+    def _suite_fill_table(self):
+        suite = self._suite
+        table = self.suite_table
+        selected = table.currentRow()
+        table.setRowCount(0)
+        table.setRowCount(len(self._suite_rows))
+        for index, row in enumerate(self._suite_rows):
+            latest = suite.version_text(row["latest"])
+            if latest and row["build"]["test"]:
+                latest += " (test)"
+            values = [row["name"], row["entry"].get("purpose", ""),
+                      suite.version_text(row["installed"]) or "-",
+                      latest or "-", row["status"]]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                if row["action"] == "Update":
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                table.setItem(index, column, item)
+            if row["action"]:
+                button = QPushButton(row["action"])
+                button.setAutoDefault(False)
+                button.clicked.connect(
+                    lambda _checked=False, r=row: self._suite_install([r]))
+                table.setCellWidget(index, 5, button)
+        table.resizeRowsToContents()
+        if 0 <= selected < len(self._suite_rows):
+            table.selectRow(selected)
+        self.btn_suite_update_all.setEnabled(
+            not self._suite_busy
+            and any(r["action"] == "Update" for r in self._suite_rows))
+        self._suite_show_notes()
+
+    def _suite_show_notes(self):
+        index = self.suite_table.currentRow()
+        if not 0 <= index < len(self._suite_rows):
+            self.suite_notes.clear()
+            return
+        row = self._suite_rows[index]
+        link = (f"https://github.com/{row['entry']['owner']}/"
+                f"{row['entry']['repo']}")
+        text = row["notes"] or "No change notes."
+        self.suite_notes.setPlainText(f"{row['name']} - {link}\n\n{text}")
+
+    def _suite_update_all(self):
+        # This tool and the Plugin Manager go last: they need a restart.
+        rows = [r for r in self._suite_rows if r["action"] == "Update"]
+        self._suite_install(sorted(
+            rows, key=lambda r: self._suite.needs_restart(r["folder"])))
+
+    def _suite_install(self, rows):
+        if self._suite_busy or not rows:
+            return
+        suite = self._suite
+        lines = []
+        for r in rows:
+            verb = "Install" if r["installed"] is None else r["action"]
+            test = " (test version)" if r["build"]["test"] else ""
+            lines.append(f"{verb} {r['name']} "
+                         f"{suite.version_text(r['latest'])}{test}")
+            if r["installed"] and r["entry"].get("update_note"):
+                lines.append(f"    {r['entry']['update_note']}")
+            if suite.needs_restart(r["folder"]):
+                lines.append("    Takes effect after restarting QGIS.")
+        answer = QMessageBox.question(
+            self, "QCivilTools", "\n".join(lines) + "\n\nContinue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._suite_set_busy(True)
+        try:
+            for r in rows:
+                self.lbl_suite_status.setText(f"Installing {r['name']}...")
+                QApplication.processEvents()
+                try:
+                    message = suite.install(r)
+                    self._log(f"{r['name']}: {message}", level="INFO")
+                except suite.SuiteError as e:
+                    self._log(f"{r['name']}: {e}", level="ERROR")
+        finally:
+            self._suite_set_busy(False)
+        self._suite_compare_all()
+        self.lbl_suite_status.setText("Done - see the Log tab for details.")
+
     # ------------------------------------------------------------------
     # Closing: offer to unload everything this window added
     # ------------------------------------------------------------------
     def closeEvent(self, event):
+        if getattr(self, "_suite_busy", False):
+            QMessageBox.information(
+                self, "QCT NZ Elevation",
+                "An install or update is running. Wait for it to finish, "
+                "then close the window.")
+            event.ignore()
+            return
+
         if self.map_tool is not None and self.iface is not None:
             self.iface.mapCanvas().unsetMapTool(self.map_tool)
             self.map_tool = None
 
-        if self.session_layer_ids:
-            reply = QMessageBox.question(
-                self, "QCT NZ Elevation",
-                "Unload all layers added by this window before closing?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No
-            )
-            if reply == QMessageBox.StandardButton.Yes:
+        # 1. Layers and groups this window added: keep or remove.
+        project = QgsProject.instance()
+        added = [lid for lid in self.session_layer_ids
+                 if project.mapLayer(lid) is not None]
+        if added:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("QCT NZ Elevation")
+            box.setText(
+                f"This window added {len(added)} layer(s) to your project.\n"
+                "Keep them or remove them?")
+            keep_btn = box.addButton(
+                "Keep layers", QMessageBox.ButtonRole.AcceptRole)
+            remove_btn = box.addButton(
+                "Remove layers", QMessageBox.ButtonRole.DestructiveRole)
+            box.setDefaultButton(keep_btn)
+            box.exec()
+            if box.clickedButton() is remove_btn:
                 self._unload_session_layers()
+                self._log(f"Removed {len(added)} layer(s) added by this window.")
+            else:
+                self._log(f"Kept {len(added)} layer(s) in the project.")
 
+        # 2. Clear the inputs so the next opening starts from the defaults.
+        self._clear_inputs()
         event.accept()
+
+    def _clear_inputs(self):
+        """Back to the default state (the window is also deleted on close)."""
+        self.filter_edit.clear()
+        self.tile_names_edit.clear()
+        self.import_url_edit.clear()
+        self.table.clearSelection()
+        self.catalog_combo.setCurrentIndex(0)
+        self.crop_layer_combo.setCurrentIndex(-1)
+        self.tile_layers.clear()
+        self.session_layer_ids.clear()
+        self.session_group_names.clear()
+        self._reset_progress("Idle", 0)
+        self.log_text.clear()
+        self.tabs.setCurrentIndex(0)
 
     def _unload_session_layers(self):
         project = QgsProject.instance()

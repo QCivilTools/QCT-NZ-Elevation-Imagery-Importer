@@ -1,14 +1,24 @@
 """
 qct_menu_helper.py
 
-Each plugin copies or imports this to register itself under the
-shared  QCivilTools  top-level menu without depending on a common
-package (QGIS plugins are independent ZIPs).
+Each QCivilTools plugin copies this small helper to register itself
+under the shared "QCivilTools" top-level menu without depending on a
+common package (QGIS plugins are independent ZIPs).
+
+The menu is found by object name first, then by visible title, so a QCT
+plugin that built its own "QCivilTools" menu without the object name is
+still reused instead of a second, duplicate menu appearing. A menu found
+by title is given the standard object name so every other copy of this
+helper finds it directly from then on.
 """
 from qgis.PyQt.QtWidgets import QMenu
 
 MENU_OBJECT_NAME = "QCivilToolsMenu"
 MENU_TITLE = "QCivilTools"
+
+
+def _clean(title):
+    return (title or "").replace("&", "").strip()
 
 
 def get_or_create_qct_menu(iface):
@@ -21,7 +31,7 @@ def get_or_create_qct_menu(iface):
     menu_bar = iface.mainWindow().menuBar()
     help_action = None
     for action in menu_bar.actions():
-        if action.text().replace("&", "").lower() == "help":
+        if _clean(action.text()).lower() == "help":
             help_action = action
             break
     if help_action:
@@ -35,8 +45,15 @@ def find_qct_menu(iface):
     """Return the existing QCivilTools QMenu or None."""
     menu_bar = iface.mainWindow().menuBar()
     for action in menu_bar.actions():
-        if action.menu() and action.menu().objectName() == MENU_OBJECT_NAME:
-            return action.menu()
+        sub = action.menu()
+        if sub is not None and sub.objectName() == MENU_OBJECT_NAME:
+            return sub
+    for action in menu_bar.actions():
+        sub = action.menu()
+        if sub is not None and _clean(sub.title()) == MENU_TITLE:
+            if not sub.objectName():
+                sub.setObjectName(MENU_OBJECT_NAME)
+            return sub
     return None
 
 

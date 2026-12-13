@@ -60,8 +60,9 @@ The plugin finds the intersecting tiles automatically, mosaics them (GDAL VRT re
 - **One dataset at a time**: loading an index automatically unloads any other dataset's index layer.
 - **Lazy tile lists**: catalog datasets ship lightweight (tile count shows `?`); their tile list is fetched from their `collection.json` on first use and saved permanently.
 - **Index autosave**: footprints fetched remotely are saved to a local GeoPackage, so the next Load Index is instant.
-- **Progress bar** with percent for every long-running action; a status log records everything.
-- **Closing the window** offers to unload every layer it added during the session.
+- **Three tabs and a Help panel**: Import (everything above), Log (every action, result, warning and error with the time; Clear, Copy, Save) and About (lists the QCivilTools tools and installs or updates them from GitHub, always asking first). The Help panel on the right explains the selected tab and can be hidden with its tick box.
+- **Progress bar** with percent for every long-running action.
+- **Closing the window** asks whether to keep or remove the layers it added, then clears all inputs so it starts from its defaults next time.
 
 ---
 
@@ -103,10 +104,11 @@ Elevation data © Toitū Te Whenua **Land Information New Zealand** (LINZ), sour
 
 ## Contributing
 
-Bug reports and feature requests are welcome via the [issue tracker](https://github.com/QCivilTools/QCT-NZ-Elevation-Imagery-Importer/issues). If you hit a problem, please include your QGIS version and the contents of the plugin's status log.
+Bug reports and feature requests are welcome via the [issue tracker](https://github.com/QCivilTools/QCT-NZ-Elevation-Imagery-Importer/issues). If you hit a problem, please include your QGIS version and the contents of the Log tab (Save log to file).
 
 ## Changelog
 
+- **1.1.1** — Fix: two QCivilTools menus in the menu bar when another QCT plugin had created the menu without the shared object name; the shared menu is now also found by its title and reused. New window layout: Import, Log and About tabs, with a Help panel on the right (show/hide tick box) that follows the selected tab. The Log tab records every action, warning and error with the time (Clear, Copy, Save). The About tab lists the QCivilTools tools and installs or updates them from GitHub, always asking first. The window has minimize, maximize and close buttons. Closing asks whether to keep or remove the layers added, then clears all inputs. New standard QCT logo icon.
 - **1.1.0** — QGIS 4.x (Qt6) support: `qgisMaximumVersion=4.99.0`, so one build runs on QGIS 3.16 to 4.x. The dataset window is now resizable (drag to resize, minimize/maximize), opens sized to fit your screen, and its left column scrolls, so no button is cut off on a small screen; the dataset table and status log grow with the window. The progress bar now also animates during Add Dataset from STAC and Click on Map to Load. License changed to GPL-3.0-or-later.
 - **1.0.0** — Initial release. Four dataset catalogs in one non-modal window: NZ Elevation (218 datasets), NZ Coastal (84), NZ Imagery, and User (paste any LINZ `collection.json` URL).
 
